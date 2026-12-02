@@ -66,6 +66,11 @@ supported commands to moving folders: they apply locking and state checks.
 The **workflow descriptor** names the stages, their inputs and outputs, and
 the instruction files that each agent receives.
 
+Before writing the descriptor, decide what a person supplies and what they
+should receive when the task is done. For each handoff, name the file the next
+stage will read. Add a human stage where a person needs to decide whether to
+accept the result or request revision.
+
 ---
 
 ## Human approval
@@ -105,8 +110,9 @@ hive decide <task> reject --from approval --decision-id <decision-id> --note "cl
 
 Approval requires a non-empty, regular task-local `report.md` and completes
 that result. Rejection records the decision and returns the same task to
-synthesis. Neither outcome publishes, deploys, sends, or otherwise acts outside
-Hive. External effects require a separately configured and authorized step.
+synthesis. When the revised report reaches approval, use the decision ID from
+that new visit. Publication or delivery requires a separately configured and
+authorized step.
 
 For the complete current descriptor contract, see the
 [v0.8.0 workflow reference](https://github.com/ivankuznetsov/hive/blob/v0.8.0/docs/workflows.md).

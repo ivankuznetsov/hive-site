@@ -120,19 +120,18 @@ and [`uninstall`]({{ '/docs/commands/uninstall/' | relative_url }}).
 
 ## Drive Hive from a coding agent
 
-Hive's other primary surface is a coding agent — Claude Code, Codex, Pi, or
-anything that can run shell commands and read output. Every workflow verb
-supports `--json` and emits a typed envelope, so an agent parses structured
-output instead of scraping text:
+Claude Code, Codex, Pi, and other agents can run Hive commands and parse their
+results. Use `--json` on commands that document a typed result in the
+[command reference](/docs/commands/).
 
 ```text
 Run hive status --json and tell me which tasks are waiting for me.
-Run hive new your-project "<title>" and report the slug it printed.
+Run hive new your-project --json "<title>" and report the slug from the result.
 Run hive review <slug> --json and summarize the resulting envelope.
 ```
 
-`hive tui` is intentionally human-only and rejects `--json` — use the CLI verbs
-and `hive status --json` for programmatic use.
+Use the TUI for interactive sessions and `hive status --json` for programmatic
+reads.
 
 ### OpenClaw `/hive` skill
 

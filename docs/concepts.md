@@ -9,9 +9,10 @@ description: How task folders, stage outputs, markers, and recorded state keep H
 # Concepts
 {: .no_toc }
 
-A task is a folder of inputs and outputs. Its current stage determines what
-happens next, and markers record whether an agent is working, waiting, or done.
-A **workflow** defines those stages and their instructions.
+A **workflow definition** is the reusable process that names the stages,
+instructions, and expected outputs. A **task** is one run of that process with
+its own inputs and outputs. Its current stage determines what happens next,
+and markers record whether an agent is working, waiting, or done.
 
 Hive includes `coding` (idea to pull request), `content` (research to article),
 and `bench` (evaluation campaigns). Writing and Architecture are separate
@@ -24,6 +25,11 @@ See [Custom workflows]({{ '/docs/custom-workflows/' | relative_url }}) for autho
 {:toc}
 
 ## Folder as agent
+
+A task starts in the first stage of its selected workflow. [`hive new`](/docs/commands/new/)
+writes the brief to that stage's state file. As the task advances, later
+stages can use artifacts saved by earlier ones, and people can inspect those
+same files when they need to make a decision.
 
 A Hive task is a directory that keeps its inputs and outputs together: the
 original idea, brainstorm rounds, the plan, execution notes, review files, PR metadata,
