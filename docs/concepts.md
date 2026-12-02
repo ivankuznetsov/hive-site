@@ -1,162 +1,170 @@
 ---
-title: How workflows work
+title: Concepts
 layout: doc
 nav_order: 2
 permalink: /docs/concepts/
-description: Understand Hive's reusable workflow definitions, durable task runs, stages, artifacts, checkpoints, and terminal outcomes.
+description: How task folders, stage outputs, markers, and recorded state keep Hive workflows inspectable and recoverable.
 ---
 
-# How Hive workflows work
+# Concepts
 {: .no_toc }
 
-A Hive workflow is a reusable definition of how work should move from an input
-to a known outcome. A task run is one brief going through that process. Instead
-of asking one agent to hold the whole job in one conversation, Hive gives each
-stage durable context, records its result, and advances only when the stage's
-status allows it.
+A **workflow definition** is the reusable process that names the stages,
+instructions, and expected outputs. A **task** is one run of that process with
+its own inputs and outputs. Its current stage determines what happens next,
+and markers record whether an agent is working, waiting, or done.
 
-This page is the model. When you are ready to write YAML, continue to
-[Custom workflows]({{ '/docs/custom-workflows/' | relative_url }}).
+Hive includes `coding` (idea to pull request), `content` (research to article),
+and `bench` (evaluation campaigns). Writing and Architecture are separate
+installable [Honeycombs](/honeycombs/); Writing is not another name for the
+built-in `content` workflow. You can also define a workflow per project.
+This guide uses the default `coding` workflow to explain the shared mechanics.
+See [Custom workflows]({{ '/docs/custom-workflows/' | relative_url }}) for authoring.
 
 1. TOC
 {:toc}
 
-## Vocabulary
+## Folder as agent
 
-| Term | Meaning in Hive |
-|---|---|
-| **Project** | The repository or working directory Hive is attached to. Its `.hive-state/` worktree contains workflow definitions and task runs. |
-| **Workflow definition** | A reusable, ordered process: the stage names, instructions or skills, agent settings, artifacts, and outcome. It is not a particular run. |
-| **Task run** | One brief moving through one workflow definition. Its task folder accumulates the run's durable context. |
-| **Stage** | One bounded step in the ordered process. A stage can run an agent, coordinate people, or remain inert as an entry or terminal point. |
-| **Agent and model** | The runner assigned to an active stage and, optionally, the model used there. Different stages can make different choices. |
-| **Artifact** | A file produced for people and later stages: research, a draft, a plan, review findings, or another named deliverable. |
-| **Marker** | The trailing status in a stage's state file, such as `WAITING`, `COMPLETE`, or `ERROR`. The last marker is the current status. |
-| **Checkpoint** | A place where progress depends on recorded status or human judgment. It can advance, pause, retry, or return work for revision. |
-| **Outcome** | The workflow's defined end state and deliverable. “The agent stopped” is not an outcome; “approved copy is ready for a human to publish” is. |
-| **Honeycomb** | A reviewed, versioned workflow package distributed through the maintained registry. It is different from a built-in workflow and from YAML owned only by one project. |
+A task starts in the first stage of its selected workflow. [`hive new`](/docs/commands/new/)
+writes the brief to that stage's state file. As the task advances, later
+stages can use artifacts saved by earlier ones, and people can inspect those
+same files when they need to make a decision.
 
-The important distinction is between the **workflow definition** and a
-**task run**. Editing `editorial.yml` changes the reusable process; creating a
-task sends one brief through that process and gives it its own folder.
+A Hive task is a directory that keeps its inputs and outputs together: the
+original idea, brainstorm rounds, the plan, execution notes, review files, PR metadata,
+logs, and a feature-worktree pointer.
 
-## How a task run moves
-
-1. **An idea enters the workflow.** `hive new` creates a task folder in the
-   first stage and writes the brief to that stage's state file.
-2. **The current stage reads durable context.** Hive supplies the accumulated
-   task artifacts to the assigned agent. A person can inspect the same files
-   without reconstructing a chat transcript.
-3. **An agent or human produces an artifact.** The stage writes its named
-   output and records status in its state file.
-4. **A checkpoint decides what happens next.** A complete marker allows Hive
-   to advance. A waiting marker pauses for a human. An error can be corrected
-   and retried. Revision feedback can send the task back to an earlier stage.
-5. **The daemon handles ready work.** It runs active stages and commits safe
-   transitions in the background. An operator can still use `hive run` and
-   [`hive approve --to`]({{ '/docs/commands/approve/' | relative_url }}) to
-   intervene explicitly.
-6. **The run reaches its terminal outcome.** The final stage defines what done
-   means. It may be inert, or it may be an active stage whose non-empty
-   deliverable and complete marker prove the outcome exists.
+The folder's location **is** the task state. Moving a task from `2-brainstorm/`
+to `3-plan/` is the approval gesture; running `hive plan <slug>` does the same
+move with marker checks, locking, JSON support, and a state-branch commit.
 
 ```text
-workflow definition
-        │
-        ▼
-brief → stage reads context → artifact + marker → checkpoint
-          ▲                                      │
-          ├──────── retry or revision ───────────┤
-          │                                      ▼
-          └──────────── next stage ←──── advance or human approval
-                                                 │
-                                                 ▼
-                                        defined terminal outcome
+<project>/.hive-state/stages/6-review/<slug>/
+├── idea.md
+├── brainstorm.md
+├── plan.md
+├── task.md
+├── pr.md
+├── worktree.yml
+└── reviews/
+    ├── claude-ce-code-review-01.md
+    ├── codex-ce-code-review-01.md
+    ├── pr-review-toolkit-01.md
+    └── escalations-01.md
 ```
 
-The folder's location is also state. Moving a task from `2-research/` to
-`3-draft/` records the transition in a form a shell, editor, agent, or person
-can all understand. Use the CLI for normal movement because it adds marker
-checks, locking, idempotency, and a state-branch commit.
+## Durability and recovery
 
-## Why durable stages help
+The task outlives an individual agent attempt. Stage artifacts remain readable
+files under `.hive-state/`, alongside task history. Hive also uses a
+**machine-local SQLite runtime control plane** for attempts, delivery, leases,
+and coordination.
 
-| Benefit | The mechanism that provides it |
-|---|---|
-| **Repeatability** | One versioned workflow definition gives every task the same ordered process and artifact contracts. |
-| **Auditability** | Recorded transitions make the run auditable; named artifacts preserve its inputs, decisions, and outputs. |
-| **Interruption-safe resumption** | Durable files make resumption safe after a closed terminal, provider reset, or restarted daemon; the next run reads the folder again. |
-| **Bounded autonomy** | Markers and human checkpoints let automation continue where the rule is clear and pause where judgment is required. |
-| **Stage-specific execution** | Each stage can select an appropriate agent, model, budget, timeout, and enforceable permission scope. |
-| **Reusable team process** | Review rules and handoffs live in the definition instead of being remembered or rebuilt in each prompt. |
+Recorded state, guarded retries, and explicit recovery requests let work
+continue after interruptions. The current stage may run again using saved
+inputs. Some failures are blocked for human intervention; this is not arbitrary
+in-process checkpointing, deterministic code replay, or a guarantee of
+exactly-once external effects. Local durability also does not replace backups.
 
-This is why staged work is safer than a single prompt. A long prompt may be
-fast for a small disposable task, but its intermediate reasoning and decisions
-are easy to lose. Hive makes the important handoffs explicit without claiming
-that people never need to intervene.
+A workflow can include a real `kind: human` stage: approval completes a result,
+or rejection returns the same task to an earlier stage. See the
+[human approval example](/docs/custom-workflows/#human-approval). A decision to
+approve an artifact does not, on its own, publish or send it.
 
-## Three ways to get a workflow
+Use the native web UI, TUI, or CLI to inspect the current task, its artifacts,
+and recovery state. Git worktrees separate coding work, but they are not a
+security sandbox. Tool permission support depends on the selected agent.
 
-Hive resolves workflows from three product surfaces:
+## The nine stages: the `coding` workflow
 
-- **Built-in workflows** ship with Hive. `coding` is the flagship engineering
-  workflow; `content` handles research, outlining, drafting, and critique; and
-  `bench` runs the benchmark contribution process.
-- **Project-local workflows** are owner-authored YAML and instruction files in
-  `.hive-state/workflows/`. They are the right choice for a process that belongs
-  to one project or is still evolving. The editorial example in
-  [Custom workflows]({{ '/docs/custom-workflows/' | relative_url }}) uses this
-  route.
-- **Honeycombs** are reviewed, versioned packages installed from the maintained
-  registry. Browse the [Honeycomb catalog]({{ '/honeycombs/' | relative_url }})
-  when a shared process already exists and you want its permission and review
-  evidence before installation.
-
-All three use the same task folders, stages, artifacts, markers, daemon, and
-operator controls. Their difference is who owns and distributes the definition.
-
-## Non-coding workflows are first-class
-
-The general model is not tied to source code or nine stages.
-
-- The built-in **content** workflow moves an idea through research, outline,
-  draft, critique, and a finished article.
-- A project-local **editorial** workflow can move a brief through research,
-  drafting, an explicit human decision, and a publish-ready local artifact.
-- A **research or triage** workflow can gather evidence, compare options, pause
-  for a decision, and end with a recorded recommendation.
-
-Each process should use the fewest stages that create useful boundaries. A
-four-stage editorial workflow does not become safer by copying a nine-stage
-engineering shape.
-
-## The flagship coding workflow
-
-Coding remains Hive's deepest built-in proof of the model:
+The stages below are Hive's built-in **`coding`** workflow. A different workflow
+(`content`, or one you author) defines its own stages — but the mechanics are
+shared: each stage has a folder, the agent reads prior artifacts and writes
+its output, and markers record readiness for the next handoff.
 
 ```text
-inbox → brainstorm → plan → execute → open-pr → review → artifacts → finalize → done
+1-inbox → 2-brainstorm → 3-plan → 4-execute → 5-open-pr → 6-review → 7-artifacts → 8-finalize → 9-done
+capture     refine        design    build       draft PR    harden     collect       publish      archive
 ```
 
-The original idea becomes requirements, an implementation plan, a committed
-feature branch, a draft pull request, review evidence, and finally a merge-ready
-pull request with its trail attached. The mechanics are the same as every other
-workflow; the engineering process simply needs more stages and specialized
-runners.
+| Stage | What happens |
+|-------|--------------|
+| **1-inbox** | The capture stage. `hive new` writes `idea.md`. No agent runs in the inbox; an enrolled daemon can advance ready tasks. |
+| **2-brainstorm** | The brainstorm agent reads `idea.md` and writes `brainstorm.md`, usually pausing to ask you questions, then marking the requirements clear. |
+| **3-plan** | The plan agent reads `brainstorm.md` and writes `plan.md`, fixing scope, implementation units, verification, and risks before any code work. |
+| **4-execute** | Creates an isolated feature worktree, writes `worktree.yml`, spawns the implementation agent, and finishes only when there's a clean new commit. |
+| **5-open-pr** | Pushes the task branch and opens a **draft** GitHub PR — a normal entry point for humans and reviewers before autonomous review starts. |
+| **6-review** | Runs the autonomous loop: CI fix, reviewers, triage, fix, guardrail, and an optional browser test. It pauses at human-input or recovery gates. |
+| **7-artifacts** | The collection handoff after review — the artifact agent writes `artifact.md` for release-packaging and handoff work. |
+| **8-finalize** | Verifies the branch is clean and pushed, refreshes the PR body, writes `summary.md`, and marks the draft PR ready. |
+| **9-done** | Archives the task and prints manual cleanup commands for the feature worktree and branch. |
 
-## People remain part of the protocol
+## Markers as the protocol
 
-Human intervention is ordinary, not a failure mode. A person can edit a
-decision file, answer a waiting question, reject an artifact with revision
-feedback, move a task back, or rerun a corrected stage. The daemon continues
-only after the durable status reflects that decision.
+Markers are HTML comments at the bottom of a stage's state file. **The last
+marker wins.** They are how a stage agent and the runner negotiate handoff.
 
-That separation keeps autonomy bounded: agents do the work they were assigned,
-while checkpoints reserve product, editorial, security, or release judgment for
-the people responsible for it.
+| Marker | Meaning |
+|--------|---------|
+| `<!-- AGENT_WORKING pid=N started=ISO -->` | A stage agent is running. |
+| `<!-- WAITING -->` | The agent needs human input in the file. |
+| `<!-- COMPLETE -->` | The stage is ready for promotion. |
+| `<!-- ERROR reason=... -->` | The runner or agent failed and needs investigation. |
+| `<!-- EXECUTE_WAITING reason=... -->` | Execute paused without a clean implementation commit. |
+| `<!-- EXECUTE_COMPLETE -->` | Execute produced a clean task-branch commit. |
+| `<!-- REVIEW_WAITING ... -->` | Review needs human triage or guardrail approval. |
+| `<!-- REVIEW_COMPLETE ... -->` | Review is done and the task can collect artifacts. |
+
+Human edits are part of the protocol. You can open `brainstorm.md`, `plan.md`,
+a `reviews/escalations-NN.md` file, or a recovery file in a normal editor, make
+your changes, and re-run the same stage command. The agent picks up where you
+left off.
+
+## Compound engineering in practice
+
+Compound engineering means structuring software work so each stage leaves
+behind a durable result the next stage can trust. The term comes from
+[Kieran Klaassen's work at Every](https://every.to/source-code/compound-engineering-the-definitive-guide) —
+the idea that each unit of engineering work should make the next one easier, not
+harder. Hive applies that to agent work by making every transition explicit and
+every intermediate artefact reviewable.
+
+Brainstorm pins requirements so the planner has fewer product unknowns. Plan
+fixes implementation scope so the execute agent can focus on code. Execute
+commits in a feature worktree so review can inspect a real diff. Review turns
+findings into accepted fixes or escalations, and finalize ships the PR with the
+trail still attached.
+
+The trade-off is more intermediate files than a chat-only workflow. The benefit
+is that a human can intervene at any stage with a normal editor instead of
+trying to steer a long-running conversation.
+
+## Knowledge sharing: the LLM wiki
+
+Each Hive project keeps an **LLM-maintained wiki**: a `wiki/` directory of
+Markdown pages, cataloged in `wiki/index.md` and cross-linked with
+`[[backlinks]]`. It records the project's architecture, modules, conventions,
+and decisions for later tasks.
+
+Agents read relevant pages before starting work and record what they learn in
+new pages or append-only changelog fragments under `wiki/log.d/`. This gives
+the next task access to established patterns and the reasons behind decisions.
+
+It's searchable: Hive ships a managed indexer (QMD), so you or an agent can run
+`qmd search "<topic>"` to find relevant wiki pages. The changelog is rebuilt
+from those fragments with
+[`hive wiki compile-log`]({{ '/docs/commands/wiki/' | relative_url }}), which
+keeps concurrent edits from colliding on a single file.
+
+## What Hive is not
+
+- It is not a Kanban board.
+- It is not a CI replacement.
+- It is not a central tracker.
 
 ---
 
-Next: [author a project-local workflow]({{ '/docs/custom-workflows/' | relative_url }})
-or see [Configuration]({{ '/docs/configuration/' | relative_url }}) for agent,
-model, budget, permission, and daemon settings.
+Next: see [Configuration]({{ '/docs/configuration/' | relative_url }}) for the
+settings that shape each stage, or the [Command reference]({{ '/docs/commands/' | relative_url }})
+for the verbs that drive them.

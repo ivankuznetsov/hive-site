@@ -4,60 +4,48 @@ layout: doc
 parent: Command reference
 nav_order: 2
 permalink: /docs/commands/new/
-description: Capture a new task into the selected workflow's entry stage so you can move it through the process.
+description: Create a task in the entry stage of a Hive workflow.
 ---
 
 # hive new
 
-Captures an idea into the selected workflow's entry stage. Hive turns your text
-into a task folder, assigns it a stable id, and commits it to the state branch.
-The entry stage and filename come from the workflow: the built-in coding
-workflow starts at `1-inbox` with `idea.md`, while the editorial workflow below
-starts at `1-brief` with `brief.md`.
+Creates a task in the first stage of the selected workflow. Hive saves your
+text in the entry stage's `state_file`, assigns the task a stable slug, and
+commits it to the project's Hive state branch.
 
 ## Usage
 
 ```bash
-hive new <project> <text...>
-hive new <project> --workflow <id> <text...>
+hive new <project> [--workflow ID] [--idempotency-key KEY] [--json] <text...>
 ```
 
 `<project>` must already be registered with
-[`hive init`]({{ '/docs/commands/init/' | relative_url }}). Everything after it
-is the idea text, joined into a single description. Hive uses the project's
-`default_workflow` unless `--workflow <id>` selects a built-in or
-project-authored workflow for this task.
+[`hive init`]({{ '/docs/commands/init/' | relative_url }}). Hive uses the project's
+default workflow unless you select a built-in, installed, or project-authored
+workflow with `--workflow ID`. Quote the task text to pass it as one argument.
 
 ## Options
 
 | Flag | What it does |
 |------|--------------|
-| `--workflow <id>` | Run this task through the named built-in or project-authored workflow. |
-| `--depends-on <id-or-slug>` | Hold daemon advancement until a prerequisite task reaches the configured dependency gate. |
-| `--json` | Accepted as a global flag, but Hive 0.6.5 still prints the human capture summary for `new`; do not expect a typed result. |
+| `--workflow ID` | Select the workflow for this task. See [Custom workflows](/docs/custom-workflows/) to define one. |
+| `--idempotency-key KEY` | Return the original task on a retry with the same input and resolved workflow. Reusing the key with different input fails. |
+| `--depends-on TASK` | Hold daemon advancement until a prerequisite reaches the configured gate. Repeat the flag to require all listed tasks to reach `9-done` without stacking their branches. |
+| `--base BRANCH` | Choose the GitHub base branch for workflows that use a worktree and hand off a draft pull request. |
+| `--json` | Emit one `hive-new.v1` JSON document to stdout on success or failure in Hive v0.8.0. |
 
 ## What happens
 
 - A readable slug is derived from your text (e.g. `add-inbox-filter-260603-abcd`).
-- A task folder is created in the selected workflow's entry stage, using that
-  stage's `state_file` to hold your text.
-- The task gets a numeric id you'll see throughout `hive status` and the TUI.
-- The capture is committed, and Hive starts generating a friendly display name
-  in the background.
+- The built-in `coding` workflow starts at `1-inbox/<slug>/idea.md`. A custom
+  workflow with `name: brief` and `state_file: brief.md` in its first stage
+  starts at `1-brief/<slug>/brief.md`.
+- Hive generates a display name in the background. Use the slug to look up
+  the same task after it moves to another stage.
 
-After capture, Hive prints the workflow-specific next step. For the built-in
-coding workflow, the task starts at `1-inbox` in `idea.md` and advances to
-brainstorm. For the editorial example, it starts at `1-brief` in `brief.md` and
-advances to research. Follow the `next:` command Hive prints rather than
-hard-coding a stage path.
-
-```text
-hive: captured <task>/<entry-state-file>
-next: <workflow-specific transition/run command>
-```
-
-An entry-stage task is intentionally inert; nothing runs until you follow
-Hive's printed transition and run its first active stage.
+An enrolled daemon can advance a ready task automatically. For manual
+operation, check the workflow-specific `next:` hint in the capture summary.
+The JSON result includes `slug`, `workflow`, `current_stage`, and `next_action`.
 
 ## Examples
 
@@ -68,8 +56,8 @@ hive new hive "Add a filter to the inbox view so I can hide done tasks"
 # Capture a quick bug report
 hive new myapp "OAuth login redirects to a blank page on Safari"
 
-# Use an owner-authored editorial workflow for this task
-hive new myapp --workflow editorial "Explain the new import flow"
+# Select the built-in content workflow and return a structured result
+hive new myapp --workflow content --json "Draft the release announcement"
 ```
 
 To capture an idea with images attached, use the new-idea composer inside

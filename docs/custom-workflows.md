@@ -3,535 +3,418 @@ title: Custom workflows
 layout: doc
 nav_order: 6
 permalink: /docs/custom-workflows/
-description: Author a project-local Hive workflow in YAML, then run a safe editorial example through research, revision, human approval, and a publish-ready artifact.
+description: Define project workflows in YAML with stage instructions, saved artifacts, agent permissions, and human approval.
 ---
 
 # Creating custom workflows
 {: .no_toc }
 
-This guide turns a plain-language editorial process into one project-local Hive
-workflow:
-
-```text
-brief → research → draft → approval → done
-```
-
-The first three active stages produce files. Approval pauses for an explicit
-human decision. A rejection returns to drafting; an approval produces a local
-`publish-ready.md`. The `done` stage performs no external write: a person still
-decides whether and where to publish.
-
-Read [How workflows work]({{ '/docs/concepts/' | relative_url }}) first if
-workflow definitions, task runs, stages, artifacts, or markers are new terms.
-Commands and descriptor fields below were verified with Hive 0.6.5.
-To reuse a workflow from a repository, see
-[Installing private workflows]({{ '/docs/private-workflows/' | relative_url }}),
-which describes the unreleased direct Git importer and its setup requirements.
-
-Hive 0.6.5 also needs the `base64` gem when it runs under Ruby 3.4, where
-`base64` is no longer a default gem. Check the Ruby environment that launches
-Hive before the first `hive run`; if the check fails, install the dependency
-into Hive's isolated gem home for the channel you installed:
+Hive includes `coding`, `content`, and `bench` workflows. **Writing** and
+**Architecture** are separate installable [Honeycombs](/honeycombs/), not
+built-ins. For those existing processes, start with a package:
 
 ```bash
-# install.sh (including a custom HIVE_PREFIX)
-hive_gem_home="${HIVE_PREFIX:-${XDG_DATA_HOME:-$HOME/.local/share}}/hive/gems"
-GEM_HOME="$hive_gem_home" GEM_PATH="$hive_gem_home" ruby -rbase64 -e 'puts "base64 available"'
-gem install base64 --install-dir "$hive_gem_home" --no-document
-
-# Homebrew
-hive_gem_home="$(brew --prefix hive)/libexec"
-GEM_HOME="$hive_gem_home" GEM_PATH="$hive_gem_home" ruby -rbase64 -e 'puts "base64 available"'
-gem install base64 --install-dir "$hive_gem_home" --no-document
-
-# AUR
-hive_gem_home=/usr/share/hive/gems
-GEM_HOME="$hive_gem_home" GEM_PATH="$hive_gem_home" ruby -rbase64 -e 'puts "base64 available"'
-sudo gem install base64 --install-dir "$hive_gem_home" --no-document
+hive workflow install honeycomb/writing
+hive workflow install honeycomb/architecture
 ```
 
-Run only the check and repair for your install channel, then repeat its
-environment-scoped `ruby -rbase64` check before retrying Hive. A bare check or
-`gem install` uses your default Ruby environment, which is not the isolated
-environment these Hive launchers use.
+To run a different process, define its stages in a YAML descriptor and give
+each agent stage instructions. Examples include research, triage, and weekly
+reports.
+
+This guide builds a project-local workflow and explains its inputs, outputs,
+and approval behavior. For repository imports, see
+[Installing private workflows](/docs/private-workflows/); direct Git import
+is available in Hive v0.8.0 and later (older builds cannot run it). New to
+Hive? Start with [Concepts](/docs/concepts/) and
+[Getting started](/docs/getting-started/).
 
 1. TOC
 {:toc}
 
-## Design the process before the YAML
+---
 
-Write down the handoff at each boundary before choosing fields:
+## The mental model
 
-| Stage | Reads | User-facing artifact | Stage status file | Exit condition |
-|---|---|---|---|---|
-| `brief` | The operator's input | `brief.md` | `brief.md` | The task exists. |
-| `research` | `brief.md` | `research.md` | `research-status.md` | Findings and sources are usable. |
-| `draft` | Brief, research, and any revision feedback | `draft.md` | `draft-status.md` | A complete draft exists. |
-| `approval` | Draft and decision | `decision.md`, then `publish-ready.md` | `approval-status.md` | A human approves, or revision is requested. |
-| `done` | The completed task folder | No new artifact | `done.md` | Approved work is ready for a human to publish. |
+Hive is a **[folder-as-agent](/docs/concepts/) pipeline**. Every task is a
+directory, and at any moment it lives under exactly one stage folder:
 
-Status and deliverables are deliberately separate. Hive excludes the current
-stage's own `state_file` from the prior-artifact context supplied to that agent.
-A sibling `draft.md` therefore remains readable when drafting is rerun, while
-`draft-status.md` can be reset from `COMPLETE` to `WAITING` without overwriting
-the actual draft.
-
-## Create the files
-
-Choose one scaffold path, then use the same descriptor and instructions in the
-next section.
-
-### Existing project
-
-From a project already attached with `hive init`:
-
-```bash
-cd my-project
-hive workflow new editorial
+```
+<project>/.hive-state/stages/
+  1-inbox/       <- a task starts here
+  2-research/
+  3-draft/
+  4-edit/
+  5-done/        <- and finishes here
 ```
 
-The command creates a blank `inbox → work → done` descriptor whose entry-stage
-state file is `idea.md`, plus a placeholder `editorial/work.md` instruction.
-Replace the descriptor, remove that placeholder instruction, and add the three
-instructions from this page:
+A task's stage is visible in its folder location. Stage documents and task
+history stay under `.hive-state/`; a machine-local SQLite runtime control plane
+also coordinates attempts, delivery, and leases. See
+[durability and recovery](/docs/concepts/#durability-and-recovery).
 
-```bash
-rm .hive-state/workflows/editorial/work.md
-```
+An **agent stage** reads earlier task files and writes its output according
+to a Markdown instruction file. The **daemon** runs ready stages and advances
+tasks in enrolled projects; it pauses for human input or recovery. Configure
+project enrollment with [`hive init`](/docs/commands/init/).
 
-### New project
+Use [`hive run`](/docs/commands/run/) to run the current stage and
+[`hive approve`](/docs/commands/approve/) for eligible stage transitions. Use
+`hive decide` for an explicit human decision, as shown below. Prefer these
+supported commands to moving folders: they apply locking and state checks.
 
-Create a normal Git repository first, then initialize Hive and bind the new
-workflow as the default:
+The **workflow descriptor** names the stages, their inputs and outputs, and
+the instruction files that each agent receives.
 
-```bash
-mkdir -p ~/Dev/editorial-site
-cd ~/Dev/editorial-site
-git init
-touch README.md
-git add README.md
-git commit -m "Initial commit"
-hive init --new-workflow editorial ~/Dev/editorial-site
-```
+Before writing the descriptor, decide what a person supplies and what they
+should receive when the task is done. For each handoff, name the file the next
+stage will read. Add a human stage where a person needs to decide whether to
+accept the result or request revision.
 
-`--new-workflow` creates the same blank scaffold and records `editorial` as
-`default_workflow`. Remove its placeholder `work.md` exactly as in the existing
-project path.
+---
 
-After adding the files below, both paths converge on:
+## Human approval
 
-```text
-.hive-state/workflows/
-├── editorial.yml
-└── editorial/
-    ├── README.md
-    ├── honeycomb.yml
-    ├── research.md
-    ├── draft.md
-    └── approval.md
-```
-
-The generated `README.md` and `honeycomb.yml` are package metadata; they do not
-change the project-local run. Keep them if the workflow may later be reviewed
-and versioned as a Honeycomb.
-
-### Optional stable templates
-
-Hive 0.6.5 ships only `blank` and `research` workflow templates. Editorial is
-not a shipped template, so the example above starts blank. For a separate
-research workflow you can seed the stable sample:
-
-```bash
-hive workflow new evidence --template research
-```
-
-An unknown template reports the exact supported list:
-
-```text
-hive workflow: unknown workflow template "bogus" (available: blank, research)
-```
-
-## Add the editorial descriptor
-
-Replace `.hive-state/workflows/editorial.yml` with this complete descriptor.
-
-### `editorial.yml`
+Use `kind: human` when a person must approve an artifact or return it for
+revision. This minimal custom gate also appears in the homepage's YAML section.
+It is not a stage in the installed Writing or Architecture Honeycomb:
 
 ```yaml
-id: editorial
+id: research-report
 stages:
-  - name: brief
-    kind: terminal
-    state_file: brief.md
-
   - name: research
     kind: agent
-    state_file: research-status.md
-    instruction: ./editorial/research.md
-    agent: claude
-    permissions:
-      preset: scoped
-      tools:
-        - Read
-        - WebSearch
-        - WebFetch
-        - "Edit(./**)"
+    state_file: research.md
+    instruction: ./research-report/research.md
+  - name: synthesis
+    kind: agent
+    state_file: report.md
+    instruction: ./research-report/synthesis.md
+  - name: approval
+    kind: human
+    state_file: approval.md
+    input: report.md
+    outcomes:
+      approve: { complete: true, artifact: report.md }
+      reject: { to: synthesis }
+```
+
+Provide the two instruction files, then validate your descriptor with
+`hive workflow validate research-report --json`. When the task reaches the
+human stage, the waiting response supplies a visit-specific decision ID:
+
+```bash
+hive decide <task> approve --from approval --decision-id <decision-id>
+hive decide <task> reject --from approval --decision-id <decision-id> --note "clarify source limitations"
+```
+
+Approval requires a non-empty, regular task-local `report.md` and completes
+that result. Rejection records the decision and returns the same task to
+synthesis. When the revised report reaches approval, use the decision ID from
+that new visit. Publication or delivery requires a separately configured and
+authorized step.
+
+For the complete current descriptor contract, see the
+[v0.8.0 workflow reference](https://github.com/ivankuznetsov/hive/blob/v0.8.0/docs/workflows.md).
+
+## Anatomy of a descriptor
+
+This custom `writing` example has an inbox, three agent stages, and a final
+archive stage. It is not the published Writing Honeycomb. Do not install both
+under the same ID; use another ID for this descriptor if `writing` is already
+installed. Save the descriptor as `writing.yml` and provide the instruction
+files shown later in this guide:
+
+```yaml
+id: "writing"                 # must match the filename (writing.yml) and the
+                              # SAFE_SLUG rule: lowercase, starts with a letter,
+                              # [a-z0-9-]. Cannot be a built-in (coding/content/bench).
+stages:
+  - name: inbox               # stage 1. Its folder is "1-inbox".
+    kind: terminal            # terminal = no agent; a gate the task rests at.
+    state_file: idea.md       # the file `hive new` writes your idea into.
+
+  - name: research            # stage 2 -> folder "2-research".
+    kind: agent               # agent = Hive runs an AI agent here.
+    state_file: research.md   # the file this stage PRODUCES.
+    instruction: ./writing/research.md   # the markdown telling the agent what
+                              # to do. Path is relative to the descriptor.
 
   - name: draft
     kind: agent
-    state_file: draft-status.md
-    instruction: ./editorial/draft.md
-    agent: claude
-    permissions:
-      preset: scoped
-      tools:
-        - Read
-        - "Edit(./**)"
+    state_file: draft.md
+    instruction: ./writing/draft.md
 
-  - name: approval
+  - name: edit
     kind: agent
-    state_file: approval-status.md
-    instruction: ./editorial/approval.md
-    agent: claude
-    permissions:
-      preset: scoped
-      tools:
-        - Read
-        - "Edit(./**)"
+    state_file: edit.md
+    instruction: ./writing/edit.md
 
-  - name: done
+  - name: done                # this simple example ends in an inert exit gate
     kind: terminal
     state_file: done.md
 ```
 
-The descriptor uses five supported ideas:
+Each agent stage names the file it produces and the instruction it receives.
+The task advances through the declared stages as their completion checks pass.
 
-- `id` matches the filename stem, `editorial`.
-- Stage order defines folders such as `2-research` and `4-approval`.
-- Every `state_file` is a bare filename inside the task folder.
-- Each active stage names exactly one `instruction`; a reusable `skill` could
-  be used instead, but not alongside it.
-- `agent: claude` is intentional. In Hive 0.6.5, non-`yolo` tool scoping is
-  enforceable by the Claude runner. `Edit(./**)` is resolved to the current task
-  folder. Research alone receives `WebSearch` and `WebFetch` so its source links
-  can be checked against live pages; draft and approval remain limited to
-  reading and editing task artifacts. No stage receives shell access.
+### Field reference
 
-You may add a stable agent's `model` and `effort` fields per stage when the
-project needs them. Choose by job: research may justify a stronger model, while
-a deterministic formatting stage may not. Do not copy one expensive,
-high-permission profile into every stage by habit.
+Core descriptor and stage fields:
 
-## Add the stage instructions
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Workflow id. Matches the filename stem and `SAFE_SLUG`; not a built-in. |
+| `stages` | yes | Ordered list. Indices are implicit: stage *N* lives in folder `N-<name>`. |
+| `name` | yes | Stage name (`SAFE_SLUG`). The folder is `<index>-<name>`. |
+| `kind` | yes | `agent`, `human` (explicit decision), `council`, or an inert/terminal gate. See the release reference for the full contract. |
+| `state_file` | yes | A **bare filename** (no `/`) the stage reads/writes inside the task folder. |
+| `instruction` | agent stages | Markdown file the agent is given. Relative to the descriptor. Exactly one of `instruction` or `skill`. |
+| `skill` | agent stages | A skill name to invoke instead of an inline instruction. |
+| `advance_verb` | optional | The verb that *arrives at* this stage (defaults to the stage name). The first stage must not declare one. |
+| `permissions` | optional, agent only | Per-stage tool/permission scope (`read-only`, `scoped`, `yolo`). |
 
-These blocks are the source of truth used to verify the example. Copy them
-verbatim into the named paths.
+Validation checks the descriptor before execution, including these rules:
 
-### `editorial/research.md`
+- Stage indices are `1..N` in order; names and folders are unique.
+- The final stage must have a valid completion contract: for example a terminal gate, an agent deliverable, or a completing human outcome.
+- `state_file` is a bare basename (no `/`, not `.`/`..`).
+- Agent stages declare **exactly one** of `skill` or `instruction`.
+- `instruction` must point at a readable file.
 
-```markdown
-You are the research stage of an editorial workflow.
+Validation makes the stage contract explicit before a run. Keep state files
+inside the task folder, provide readable instructions, and declare a supported
+completion path.
 
-Read `brief.md`. Write `research.md` with:
+---
 
-- the audience and intended outcome;
-- factual claims that need support;
-- source links and a one-line note on what each source supports;
-- risks, unknowns, and assumptions the draft must not hide;
-- a recommended structure for the draft.
+## Creating a workflow
 
-Use `WebSearch` to find relevant sources and `WebFetch` to open each source you
-cite. Do not mark research complete when a factual claim or link has not been
-checked against the fetched source; record it under unknowns instead.
+Hive can scaffold a workflow in an existing project or initialize a project
+with a new workflow.
 
-Do not write the article and do not publish anything.
+### A. In an existing project — `hive workflow new`
 
-When `research.md` is complete and non-empty, replace `research-status.md`
-with a short summary followed by exactly:
-
-<!-- COMPLETE -->
-
-If the brief lacks information required for honest research, explain the
-specific question in `research-status.md` and end it with `<!-- WAITING -->`
-instead.
-```
-
-### `editorial/draft.md`
-
-```markdown
-You are the draft stage of an editorial workflow.
-
-Read `brief.md` and `research.md`. If `decision.md` says
-`decision: rejected`, also read its non-empty `feedback` and revise the existing
-`draft.md` rather than starting from memory.
-
-Write a complete `draft.md` that:
-
-- serves the audience and outcome in the brief;
-- distinguishes sourced facts from assumptions;
-- follows the useful structure from the research;
-- is ready for a human editorial decision.
-
-On a revision, preserve the rejection feedback in `decision.md`, change its
-`decision` to `pending`, and add a short `revision_note` describing what changed.
-Leave `selected_artifact: draft.md`; clear any old `approved_at` and `sha256`
-values. Do not create `publish-ready.md`.
-
-When the draft is complete and non-empty, replace `draft-status.md` with a short
-summary followed by exactly:
-
-<!-- COMPLETE -->
-
-If drafting cannot finish, explain the blocker in `draft-status.md` and end it
-with `<!-- WAITING -->` instead.
-```
-
-### `editorial/approval.md`
-
-```markdown
-You are the approval stage of an editorial workflow. You record a human's
-decision; you never make the approval decision yourself.
-
-Read `draft.md` and `decision.md` when it exists.
-
-If `decision.md` is missing, create it with this form:
-
-decision: pending
-selected_artifact: draft.md
-feedback:
-approved_at:
-sha256:
-
-Then write `approval-status.md` with a request for human review and end it with
-`<!-- WAITING -->`.
-
-If `decision.md` says `decision: pending`, preserve the form, explain that a
-human must choose `approved` or `rejected`, and leave `approval-status.md`
-ending in `<!-- WAITING -->`.
-
-If `decision.md` says `decision: rejected`, require non-empty `feedback`.
-Preserve `draft.md` as revision input. Do not create `publish-ready.md`. Replace
-`draft-status.md` with the revision feedback and end it with `<!-- WAITING -->`.
-Leave `approval-status.md` ending in `<!-- WAITING -->` so an operator can move
-the task back to draft explicitly.
-
-If `decision.md` says `decision: approved`, require all of these operator-set
-fields: `selected_artifact: draft.md`, a UTC `approved_at`, and a 64-character
-lowercase `sha256`. Do not invent missing values. Write `publish-ready.md`
-containing:
-
-- `selected_artifact: draft.md`;
-- `decision: approved`;
-- the exact `approved_at` value;
-- the exact `sha256` value;
-- a separator and the complete contents of the selected `draft.md`.
-
-Then replace `approval-status.md` with a short completion summary followed by
-exactly `<!-- COMPLETE -->`.
-
-No branch may publish to a CMS, website, social network, email service, GitHub,
-or any other external system. The only approved output is the local
-`publish-ready.md` artifact.
-```
-
-## Inspect before the first run
-
-From the project root, ask the stable CLI to load all three workflow tiers:
+You're already in a project and want to add a workflow to it:
 
 ```bash
-hive workflow list --json
+cd my-project
+hive workflow new writing
 ```
 
-Confirm that `editorial` appears as an authored workflow. This load catches
-invalid YAML, an id/filename mismatch, unreadable instruction paths, unknown
-fields, invalid state-file paths, a missing instruction or skill, and malformed
-permissions. Hive 0.6.5 has no separate `workflow validate` command.
+This scaffolds a **blank** `inbox → work → done` starter:
 
-Also inspect the files yourself:
+```
+.hive-state/workflows/writing.yml          # the descriptor
+.hive-state/workflows/writing/work.md       # the work-stage instruction (a stub)
+```
+
+and prints:
+
+```
+hive: created workflow writing at .../workflows/writing.yml
+edit: .../workflows/writing/work.md (the `work` stage instruction — a placeholder until you define it)
+next: hive new my-project --workflow writing "<your idea>"
+```
+
+Edit the instruction file shown on the `edit:` line before creating a task.
+The blank starter contains a placeholder, not a runnable brief.
+
+#### Seed from a sample instead of the blank stub
+
+Use `--template research` for a multi-stage starting point:
 
 ```bash
-find .hive-state/workflows/editorial* -maxdepth 2 -type f -print
+hive workflow new field-notes --template research
 ```
 
-## Run the happy path
+The command copies a descriptor and stage instructions using your chosen ID.
+Review and adapt the instructions before running a task. An unknown template
+name lists the available choices:
 
-Create a task. If `editorial` is the project's default, the `--workflow` option
-may be omitted.
+```
+$ hive workflow new x --template bogus
+hive workflow: unknown workflow template "bogus" (available: blank, research)
+```
+
+| Template | Stages |
+|---|---|
+| `blank` (default) | `inbox → work → done` (one placeholder instruction) |
+| `research` | `inbox → gather → synthesize → report → done` |
+
+In v0.8.0, Writing and Architecture are reviewed Honeycomb packages, no longer
+scaffold templates. [Browse the catalog](/honeycombs/) to inspect their
+permissions and installation instructions. The `writing` descriptor in this
+guide is a separate example you author yourself.
+
+### B. In a fresh project — `hive init --new-workflow`
+
+Initialize a project and set its default workflow in one command:
 
 ```bash
-hive new my-project --workflow editorial "Explain interruption-safe agent workflows to engineering leads"
+hive init --new-workflow writing ~/Dev/my-writing
 ```
 
-The command prints the task slug. With the daemon enabled, watch it run until
-approval waits for a person:
+This runs [`init`](/docs/commands/init/), scaffolds the `writing` descriptor and
+its instructions, and sets it as the project's `default_workflow`. Edit the
+scaffolded instructions, and because the default is already bound, a plain
+[`hive new`](/docs/commands/new/) routes through it — no `--workflow` flag
+needed:
+
+```bash
+hive new my-writing "an essay on folder-as-agent pipelines"
+```
+
+---
+
+## Writing stage instructions
+
+Each instruction file tells an agent what to read and what to produce. Name
+the prior stages' outputs and the current stage's `state_file` explicitly.
+Earlier Markdown artifacts in the task folder are passed to the agent
+automatically, but the instructions should identify which files matter.
+
+Here are the three instructions for the `writing` pipeline.
+
+`writing/research.md`:
+
+```markdown
+You are the **research** stage of a writing pipeline.
+
+Read `idea.md` (the topic). Produce `research.md` with:
+- Framing — audience, angle, the single takeaway.
+- 5–8 key points worth including, each with why it matters.
+- An outline (section headings, in order).
+- Open questions for the draft stage.
+
+Be specific. Do not write the piece — that is the draft stage's job.
+```
+
+`writing/draft.md`:
+
+```markdown
+You are the **draft** stage.
+
+Using `idea.md` and `research.md`, write a complete first draft in `draft.md`.
+Follow the outline, keep the takeaway front and centre, plain direct voice.
+A strong complete draft is the goal — the edit stage will polish.
+```
+
+`writing/edit.md`:
+
+```markdown
+You are the **edit** stage.
+
+Revise `draft.md` into a final version in `edit.md`. Tighten every sentence,
+fix flow and tone, verify the takeaway lands. Output the full final text.
+```
+
+Notice how each stage builds on the last. `research` produces the outline;
+`draft` reads `research.md` and follows it; `edit` sees both `idea.md` and
+`draft.md` and revises the final text.
+
+---
+
+## Running a task through your workflow
+
+The setup is done. Running a task is one command.
+
+```bash
+hive new my-project --workflow writing "an essay on durable automation"
+```
+
+> **Tip:** put options *before* the project too if you like — `hive new
+> --workflow writing my-project "…"`. Either ordering is accepted. (If the
+> project's `default_workflow` is `writing`, drop the flag entirely.)
+
+Hive saves the request in `idea.md` under `1-inbox/`. With the project enrolled
+and the daemon running, ready stages advance through research, draft, and edit.
+Inspect progress and respond when a stage needs input or recovery:
 
 ```bash
 hive status
 ```
 
-For a deliberate first run with the daemon stopped, step every transition:
-
-```bash
-hive approve <slug>
-hive run <slug>
-hive approve <slug>
-hive run <slug>
-hive approve <slug>
-hive run <slug>
-```
-
-The first approval run creates `decision.md` and ends
-`approval-status.md` with `WAITING`. Review `draft.md`; Hive has not advanced.
-
-For approval, enter the task folder and generate the two values rather than
-asking the agent to invent them:
-
-```bash
-date -u +"%Y-%m-%dT%H:%M:%SZ"
-sha256sum draft.md
-```
-
-On macOS, use `shasum -a 256 draft.md`. Put those exact values into
-`decision.md`:
-
-```text
-decision: approved
-selected_artifact: draft.md
-feedback:
-approved_at: 2026-07-21T12:34:56Z
-sha256: <64-character output from sha256sum>
-```
-
-Rerun approval and advance only after its marker is complete:
-
-```bash
-hive run <slug>
-hive approve <slug>
-```
-
-At `5-done`, inspect the local outcome and compare the hash again:
-
-```bash
-sha256sum draft.md
-rg '^(selected_artifact|decision|approved_at|sha256):' publish-ready.md
-tail -n 1 approval-status.md
-```
-
-The hash in `publish-ready.md` must match the bytes of the final `draft.md`.
-`done` means “ready for a human to publish,” not “published.”
-
-## Exercise rejection and revision
-
-The first run should test this branch too. At the approval wait, edit
-`decision.md`:
-
-```text
-decision: rejected
-selected_artifact: draft.md
-feedback: Explain the recovery boundary before introducing the daemon.
-approved_at:
-sha256:
-```
-
-Rerun approval. The approval instruction preserves `draft.md`, records the
-feedback in `draft-status.md`, resets that stale completion marker to `WAITING`,
-and leaves approval waiting. No `publish-ready.md` exists.
-
-Use the released backward-transition command, then rerun drafting:
-
-```bash
-hive approve <slug> --to draft
-hive run <slug>
-hive approve <slug>
-hive run <slug>
-```
-
-Drafting reads both the previous `draft.md` and the durable rejection feedback,
-writes a revised draft, resets `decision` to `pending`, and completes its status
-file. The task returns to approval and waits for a new human decision. Review
-the revision, record the UTC timestamp and SHA-256 as in the happy path, change
-the decision to `approved`, then rerun approval and advance to `done`.
-
-Do not run `hive approve --to draft` while the approval agent is still running:
-the task lock deliberately prevents two writers from moving the same folder.
-
-## Authoring checklist
-
-Use this sequence for a workflow of your own:
-
-1. Choose the fewest stages that create a useful handoff.
-2. Name the artifact and exit condition for every active stage.
-3. Use an outcome-focused instruction for project-specific behavior, or a skill
-   when a reviewed reusable behavior already exists.
-4. Select the agent and optional model per stage.
-5. Grant only permissions the chosen runner can enforce and the stage needs.
-6. Add a human checkpoint only where judgment changes the outcome.
-7. Make the entry stage capture the brief and define a real terminal outcome.
-8. Scaffold, replace every placeholder, and inspect with
-   `hive workflow list --json`.
-9. Watch the first run, exercise success and rejection, then revise the
-   definition before sharing it.
-
-## Common mistakes
-
-- **Vague outcome:** “write something good” does not define an artifact,
-  audience, or exit condition.
-- **Placeholder instruction:** the blank scaffold's `work.md` is a reminder,
-  not useful agent behavior.
-- **Missing `COMPLETE`:** a finished artifact without a terminal status marker
-  leaves Hive unable to advance it safely.
-- **Status mixed with deliverables:** reusing `draft.md` as the draft status file
-  can hide the draft from its own revision run.
-- **Invalid state-file paths:** `state_file` must be a bare filename, not a
-  subdirectory or path traversal.
-- **Excessive permissions:** `yolo` or shell/network access is not justified by
-  a stage that only reads and writes task-local Markdown.
-- **Too many checkpoints:** a gate after every mechanical step adds waiting
-  without adding judgment.
-- **Copying the nine-stage coding shape:** stage count should follow the process,
-  not the flagship example.
-- **No terminal completion:** define what done means and ensure the final stage
-  can represent it; this example uses an inert `done` stage.
-
-## Built-in, authored, or Honeycomb?
-
-- Use a **built-in** when `coding`, `content`, or `bench` already matches the
-  job.
-- Keep an **authored project workflow** while the process is local or changing.
-- Install a reviewed, versioned **Honeycomb** when you want a shared workflow
-  with registry, permission, and review evidence. See the
-  [Honeycomb catalog]({{ '/honeycombs/' | relative_url }}).
-
-This authoring guide stops at a safe project-local outcome. Packaging and
-registry publication are separate lifecycle decisions.
+The CLI also prints a manual `next:` hint for projects without daemon dispatch.
+Use [`hive run`](/docs/commands/run/) for the current stage and
+[`hive approve`](/docs/commands/approve/) for eligible transitions. Human
+decision stages use `hive decide`; moving a folder is not a substitute for
+recording that decision.
 
 ---
 
-See [`hive init`]({{ '/docs/commands/init/' | relative_url }}),
-[`hive new`]({{ '/docs/commands/new/' | relative_url }}),
-[`hive run`]({{ '/docs/commands/run/' | relative_url }}), and
-[`hive approve`]({{ '/docs/commands/approve/' | relative_url }}) for the command
-contracts used above.
+## A complete worked example, start to finish
 
-Follow [Build and share a private workflow]({{ '/docs/build-private-workflow/' | relative_url }})
-for a repository example, portability requirements, and clean-project checks.
+Create the project, replace the blank starter with the annotated descriptor
+above, and save the three instruction files before running a task:
+
+```bash
+# 1. Initialize a project with a blank owner-authored workflow.
+hive init --new-workflow writing ~/Dev/essays
+cd ~/Dev/essays
+
+# 2. Save the descriptor and research/draft/edit instructions from this guide.
+$EDITOR .hive-state/workflows/writing.yml
+$EDITOR .hive-state/workflows/writing/{research,draft,edit}.md
+hive workflow validate writing --json
+hive workflow commit writing
+
+# 3. Create a task using the project's default workflow.
+hive new essays "what folder-as-agent pipelines teach us about durable automation"
+
+# 4. Inspect progress; the enrolled daemon advances ready stages.
+hive status
+```
+
+When the task reaches `5-done`, inspect the finished piece in `edit.md` and its
+supporting files. If you did not enable daemon dispatch, use the manual
+commands described above.
 
 ---
 
-## Gotchas (learned the hard way)
+## Advanced options
 
-A few sharp edges. Each one is here because it bit someone first.
+Use these fields to control stage behavior and permissions.
+
+- **`kind: terminal` vs `agent`** — terminal stages are gates with no agent: the
+  entry inbox, exit archive, or an inert pause. Agent stages run the AI. For
+  an explicit, recorded approval or revision decision, use
+  [`kind: human`](#human-approval).
+- **`skill` instead of `instruction`** — point a stage at a named skill rather
+  than an inline markdown brief: `skill: ce-brainstorm`. Use this to reuse
+  packaged behavior instead of re-describing it.
+- **Per-stage permissions** — declare the tool access an agent stage needs.
+  Enforcement depends on the selected agent profile:
+
+  ```yaml
+  - name: research
+    kind: agent
+    state_file: research.md
+    instruction: ./writing/research.md
+    permissions: read-only        # or: { preset: scoped, tools: [Read, Grep] }
+  ```
+
+  Three presets: `read-only`, `scoped` (an allow-list of tools, dirs, and bash),
+  and `yolo` (no scoping). A present-but-blank `permissions:` is rejected
+  (fail-closed) — so you can never silently grant full access by leaving the key
+  empty.
+- **`default_workflow`** — bind a workflow as the project default in
+  `.hive-state/config.yml`, and `hive new` uses it without `--workflow`.
+- **`advance_verb`** — customize the verb that *arrives at* a stage. It defaults
+  to the stage name, and the first stage must not declare one.
+
+---
+
+## Before running a workflow
+{: #gotchas-learned-the-hard-way }
 
 - **Edit the scaffolded instruction before running.** A blank `hive workflow new`
-  leaves a placeholder, and running it as-is hands the agent the literal text
-  *"Edit this file…"* — which it will dutifully not act on. The `edit:` line in
-  the command output tells you exactly what to open. (Seeding with `--template`
-  sidesteps this entirely: you get real instructions.)
-- **The last stage must be `terminal`.** Otherwise a finished task can neither
-  advance nor drop — it's stranded at a stage with nowhere to go.
-- **`state_file` is a bare filename.** Something like `sub/idea.md` passes
-  validation but fails at runtime. Keep it flat: `idea.md`, `work.md`.
-- **`id` can't shadow a built-in** (`coding`, `content`), and it must match the
+  leaves a placeholder. The `edit:` line tells you what to open. Templates
+  include instructions, but still need review for your task.
+- **Declare a completion path.** A terminal gate, an agent deliverable, or a
+  completing human outcome can finish a workflow.
+- **`state_file` is a bare filename.** Keep it flat: `idea.md`, `work.md`.
+- **`id` can't shadow a built-in** (`coding`, `content`, `bench`), and it must match the
   descriptor filename.
 - **Custom workflows are per project.** Hive discovers them from
   `<hive_state_path>/workflows/*.yml`, and once discovered they're available to
@@ -539,3 +422,21 @@ A few sharp edges. Each one is here because it bit someone first.
   surfaces the built-ins use.
 
 ---
+
+## See also
+
+- [Concepts](/docs/concepts/) — folder-as-agent, the stage state machine, and
+  the marker protocol the pipeline runs on.
+- [Getting started](/docs/getting-started/) — install Hive and run your first
+  task end to end.
+- [Command reference](/docs/commands/) — workflow commands, including
+  [`init`](/docs/commands/init/), [`new`](/docs/commands/new/),
+  [`run`](/docs/commands/run/), [`approve`](/docs/commands/approve/), and
+  [`status`](/docs/commands/status/).
+- The built-in `coding`, `content`, and `bench` workflows — full-featured descriptors to
+  learn from when your own pipeline outgrows the basics.
+
+## Share a workflow privately
+
+Follow [Build and share a private workflow](/docs/build-private-workflow/) for a
+complete repository example, portability requirements and clean-project checks.
