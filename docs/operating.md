@@ -31,7 +31,10 @@ hive tui              # optional terminal interface to the same projects
 The default web service is loopback-only at `http://127.0.0.1:4567`. Setup does
 not publish it to the internet. `hive setup --no-service` skips changes to the
 web service; `hive web` runs a foreground web server when you want that mode.
-See the [web service reference for v0.8.0](https://github.com/ivankuznetsov/hive/blob/v0.8.0/README.md#hive-web-default-native-experience).
+Use `hive setup --no-bootstrap` for a diagnostic run. See
+[`hive setup`]({{ '/docs/commands/setup/' | relative_url }}) and
+[`hive web`]({{ '/docs/commands/web/' | relative_url }}) for service readiness,
+versioned JSON output, and repair commands.
 
 Hivebox is discontinued as of v0.8.0. Existing images receive no new builds;
 use native installation (WSL with systemd on Windows). HiveDev is a separate

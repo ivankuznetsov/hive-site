@@ -54,6 +54,32 @@ hive web install [--force] [--json]
 - A non-loopback bind is refused unless `web.github.owner` is set or `--unsafe` is passed.
 - On loopback, GitHub sign-in is skipped by default. Set `web.local_loopback: false` to require it.
 
+## Machine output and service readiness
+
+`hive web status --json` emits [hive-web-status.v1](https://github.com/ivankuznetsov/hive/blob/v0.8.0/schemas/hive-web-status.v1.json).
+`hive web install --json` emits [hive-web-install.v1](https://github.com/ivankuznetsov/hive/blob/v0.8.0/schemas/hive-web-install.v1.json).
+Both report the effective URL, manager availability, installed, enabled, and
+running state, and the result of the local `/health` probe. Each command uses
+its own versioned JSON document for errors as well as ordinary results.
+
+Status is read-only and samples readiness once. Check `ready` to tell whether
+the service can answer requests. A successful status query can report
+`ok: true` with `ready: false`. Status includes the running web process's
+runtime identity when the health response provides it.
+
+Install enables and starts the service, then waits briefly for it to become
+ready. If a unit has drifted, use `hive web install --force` to refresh the
+bundle and explicitly replace that unit. Use `--no-bootstrap` to skip bundle
+installation and refresh, including with `--force`.
+
+## Managed bundle
+
+Hive verifies the release's cosign-signed checksum manifest and checks the
+web archive's digest before extracting it. Custom remote
+`HIVE_WEB_BUNDLE_URL` archives require the exact `HIVE_WEB_BUNDLE_SHA256` before
+download. See [Native Hive web settings]({{ '/docs/configuration/' | relative_url }}#native-hive-web)
+for the supported `HIVE_WEB_*` variables and their legacy aliases.
+
 ## Examples
 
 ```bash

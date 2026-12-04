@@ -26,6 +26,29 @@ Per-project values are deep-merged onto Hive's built-in defaults, then
 validated. An invalid value raises a configuration error. Arrays (like `review.reviewers`) are replaced
 wholesale, never merged element-by-element.
 
+## Native Hive web
+
+Configure the local server in the global `web` block. Its default address is
+`http://127.0.0.1:4567`. See [`hive web`]({{ '/docs/commands/web/' | relative_url }})
+for binding options, sign-in, and managed service commands.
+
+| Environment variable | Legacy native-web alias | Purpose |
+|----------------------|-------------------------|---------|
+| `HIVE_WEB_APP_DIR` | `HIVEBOX_WEB_APP_DIR` | Use an operator-managed Rails app. |
+| `HIVE_WEB_ORIGIN` | `HIVEBOX_ORIGIN` | Set the advertised origin and allow it for Action Cable connections. |
+| `HIVE_WEB_STORAGE_DIR` | `HIVEBOX_STORAGE_DIR` | Set the directory for persistent Hive web storage. |
+| `HIVE_WEB_LOCAL_LOOPBACK` | `HIVEBOX_LOCAL_LOOPBACK` | Control local access without sign-in on a verified loopback connection. |
+| `HIVE_WEB_DIFF_TIMEOUT_SEC` | `HIVEBOX_DIFF_TIMEOUT_SEC` | Set the task-view diff timeout in seconds. |
+| `HIVE_WEB_CLONE_TIMEOUT_SEC` | `HIVEBOX_CLONE_TIMEOUT_SEC` | Set the repository clone timeout in seconds. |
+
+A nonblank canonical value takes precedence. Hive accepts these six aliases
+until the next major release and reports a migration warning when you use one.
+Variables specific to the retired Hivebox container have no effect on native
+Hive web.
+
+For a custom remote managed bundle, set `HIVE_WEB_BUNDLE_URL` along with
+the archive's exact `HIVE_WEB_BUNDLE_SHA256` digest.
+
 ## Claude permission mode
 
 ```yaml
