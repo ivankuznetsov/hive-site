@@ -3,34 +3,38 @@ title: Documentation
 layout: doc
 nav_order: 0
 permalink: /docs/
-description: Hive documentation — native web setup, getting started, concepts, configuration, commands, and operating services.
+description: Hive documentation — getting started, concepts, configuration, commands, and operating Hive as a service.
 ---
 
 # Hive documentation
 
-Hive runs multi-step work as a **folder-as-agent pipeline**: each task moves
-through stage folders, an AI agent does the work at each stage, and a daemon
-advances it in the background, asking for answers only when it needs them. Its
-flagship **`coding`** workflow turns a rough idea into a merge-ready pull
-request — but `coding` is one of several workflows. Hive also ships `content`
-(research) and lets you author your own. These docs cover installing it, the
-ideas behind it, configuring it, the command surface, and running it as a
-service. The normal Linux/macOS first run is <code>hive setup</code>, which
-starts the native loopback Hive web UI while keeping the TUI and CLI available.
+Hive runs local workflows for AI agents. Each task moves through named stages,
+with files that record the input, work, and result. The daemon advances ready
+stages and pauses when a task needs your input. Inspect the same work in the
+local web UI, TUI, or CLI.
+
+Start with the built-in `coding`, `content`, or `bench` workflow, install a
+[Writing or Architecture Honeycomb](/honeycombs/), or define your own stages
+in YAML. These docs cover installation, workflow behavior,
+configuration, commands, and background services.
 
 ## Start here
 
-- **[Getting started]({{ '/docs/getting-started/' | relative_url }})** — install, run `hive setup`, open native Hive web, and capture your first task.
-- **[`hive setup`]({{ '/docs/commands/setup/' | relative_url }})** — provision the normal native experience or choose a no-service/diagnose-only mode.
-- **[`hive web`]({{ '/docs/commands/web/' | relative_url }})** — foreground use, managed-service state, and explicit repair.
+- **[Getting started]({{ '/docs/getting-started/' | relative_url }})** — install, run `hive setup`, and create your first task in the local web UI or TUI.
 - **[Concepts]({{ '/docs/concepts/' | relative_url }})** — folder-as-agent, the stage state machine, and the marker protocol.
 - **[Configuration]({{ '/docs/configuration/' | relative_url }})** — project config, patrol mode, reviewers, agent profiles, and the daemon.
-- **[Command reference]({{ '/docs/commands/' | relative_url }})** — every user-facing `hive` command.
-- **[Custom workflows]({{ '/docs/custom-workflows/' | relative_url }})** — the engine is generic: author your own per-project pipeline in YAML.
-- **[Operating]({{ '/docs/operating/' | relative_url }})** — Hive web, daemon, bot, and babysitter as services.
+- **[Command reference]({{ '/docs/commands/' | relative_url }})** — commands for everyday use and recovery.
+- **[Custom workflows]({{ '/docs/custom-workflows/' | relative_url }})** — define stages, instructions, and human decisions in YAML.
+- **[Operating]({{ '/docs/operating/' | relative_url }})** — local web, daemon, bot, and babysitter services.
 
 ## Looking for the source?
 
 Hive is open source (MIT) on [GitHub](https://github.com/ivankuznetsov/hive).
-The full engineering wiki lives in the repo; these docs are the curated,
-user-facing subset.
+The repository also contains the full CLI reference and engineering wiki.
+
+## Workflows from private repositories
+
+See [Installing private workflows](/docs/private-workflows/) for repository
+access, Git authentication, exact-revision imports and runtime setup. This
+feature is available in Hive v0.8.0 and later; older builds cannot run it.
+The guide explains how to check CLI availability.

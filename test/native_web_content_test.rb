@@ -3,22 +3,6 @@
 require_relative "test_helper"
 
 class NativeWebContentTest < Minitest::Test
-  ORDINARY_PAGES = %w[
-    index.md
-    _includes/landing/hero.html
-    _includes/landing/install.html
-    _includes/landing/fit.html
-    _includes/landing/cards.html
-    _includes/landing/cta.html
-    docs/index.md
-    docs/getting-started.md
-    docs/configuration.md
-    docs/operating.md
-    docs/commands/index.md
-    docs/commands/setup.md
-    docs/commands/web.md
-  ].freeze
-
   CANONICAL_WEB_ENV = %w[
     HIVE_WEB_APP_DIR
     HIVE_WEB_ORIGIN
@@ -38,16 +22,10 @@ class NativeWebContentTest < Minitest::Test
   ].freeze
 
   def test_ordinary_install_and_getting_started_lead_with_native_setup
-    install = read("_includes/landing/install.html")
-    getting_started = read("docs/getting-started.md")
-
-    [install, getting_started].each do |text|
-      assert_includes text, "hive setup"
-      assert_includes text, "http://127.0.0.1:4567"
-      assert_includes text, "hive setup --no-service"
-      assert_includes text, "hive setup --no-bootstrap"
-      assert_includes text, "hive web"
-      assert_includes text, "Hivebox"
+    %w[_includes/landing/install.html docs/getting-started.md].each do |path|
+      content = read(path)
+      assert_match(/hive setup\b.*\bhive web status\b/m, content, path)
+      refute_match(%r{/(?:box\.sh|box\.ps1)}, content, path)
     end
   end
 
@@ -56,6 +34,8 @@ class NativeWebContentTest < Minitest::Test
     web = read("docs/commands/web.md")
 
     assert_includes setup, "hive-setup.v1"
+    assert_includes setup, "hive setup --no-bootstrap --json"
+    assert_includes setup, "manager_unavailable"
     assert_includes web, "hive-web-status.v1"
     assert_includes web, "hive-web-install.v1"
 
@@ -64,7 +44,7 @@ class NativeWebContentTest < Minitest::Test
       assert_includes web, state
     end
 
-    assert_includes web, "read-only"
+    assert_includes web, "Status is read-only"
     assert_includes web, "hive web install --force"
   end
 
@@ -77,29 +57,14 @@ class NativeWebContentTest < Minitest::Test
 
     assert_includes configuration, "HIVE_WEB_BUNDLE_URL"
     assert_includes configuration, "HIVE_WEB_BUNDLE_SHA256"
-    assert_includes configuration, "canonical value wins"
   end
 
-  def test_ordinary_pages_do_not_restore_tui_only_or_docker_first_positioning
-    content = ORDINARY_PAGES.map { |path| read(path) }.join("\n")
+  def test_hivebox_archive_routes_new_users_to_native_hive
+    archive = read("box/index.md")
 
-    refute_includes content, "Hive is a local TUI and daemon"
-    refute_includes content, "TUI-first Hive"
-    refute_includes content, "Need a hosted web app or a managed service"
-    assert_includes content, "native Hive web"
-    assert_includes content, "loopback"
-  end
-
-  def test_hivebox_keeps_both_installers_and_has_a_native_web_chooser
-    box_install = read("_includes/box/install.html")
-    ordinary_install = read("_includes/landing/install.html")
-
-    assert_includes box_install, "https://hivecli.sh/box.sh"
-    assert_includes box_install, "https://hivecli.sh/box.ps1"
-    assert_includes ordinary_install, "container isolation"
-    assert_includes ordinary_install, "multiple local instances"
-    assert_includes ordinary_install, "untrusted agents"
-    assert_includes ordinary_install, "server/NAS"
+    assert_includes archive, "Hivebox is discontinued"
+    assert_includes archive, "/docs/getting-started/"
+    refute_includes archive, "include box/install.html"
   end
 
   private

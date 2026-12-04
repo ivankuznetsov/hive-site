@@ -2,83 +2,104 @@
 title: web
 layout: doc
 parent: Command reference
-nav_order: 3
+nav_order: 20
 permalink: /docs/commands/web/
-description: Run native Hive web in the foreground or inspect, install, and repair its per-user managed service.
+description: Run the Hive web UI in the foreground or manage its background service.
 ---
 
 # hive web
 
-Runs or manages Hive's native browser UI. It presents the same registered
-projects and workflow state as the CLI and TUI; it does not add a second task
-database or pipeline engine.
+Serves the Hive web UI, which shows the same projects and tasks as the TUI. Bare
+`hive web` runs it in the foreground until you stop it. Use the subcommands to
+run or repair the background service that
+[`hive setup`]({{ '/docs/commands/setup/' | relative_url }}) installs.
 
-Bare `hive web` is a blocking foreground server. The normal managed-service
-path is installed by [`hive setup`]({{ '/docs/commands/setup/' | relative_url }}).
+By default the server binds `127.0.0.1` on port `4567`. Set `web.bind` and
+`web.port` in your Hive config, or override them for one run with `--bind` and `--port`.
 
 ## Usage
 
 ```bash
-hive web                         # blocking foreground server
-hive web status                  # read-only service and readiness state
-hive web status --json           # hive-web-status.v1
-hive web install                 # install/start the per-user service
-hive web install --force         # explicitly replace a drifted service unit
-hive web start --detach          # start through the service manager
+hive web [--bind ADDR] [--port PORT] [--no-bootstrap] [--unsafe]
+hive web start [--detach]
+hive web stop
+hive web status [--json]
+hive web install [--force] [--json]
 ```
 
-The foreground command accepts `--bind`, `--port`, and `--no-bootstrap`.
-Non-loopback binding requires an explicit owner gate or the intentionally loud
-`--unsafe` override. The default is the verified loopback-only URL
-`http://127.0.0.1:4567`.
+## Subcommands
 
-## Status is read-only
+| Subcommand | What it does |
+|------------|--------------|
+| (none) | Runs the server in the foreground. |
+| `start` | Runs in the foreground. With `--detach`, starts the managed service instead. |
+| `stop` | Stops the managed service. |
+| `status` | Reports the effective URL and whether the service is installed, enabled, running, and ready. Read-only. |
+| `install` | Installs the managed service with autostart. Installs or refreshes the web app bundle unless `--no-bootstrap` is set. |
 
-`hive web status` never installs, enables, starts, stops, repairs, or refreshes
-the service. It reports the configured effective URL and keeps these facts
-distinct:
+## Options
 
-- service manager availability;
-- installed and enabled state;
-- running state; and
-- bounded local readiness.
+| Flag | What it does |
+|------|--------------|
+| `--bind ADDR` | Override `web.bind` (default `127.0.0.1`). |
+| `--port PORT` | Override `web.port` (default `4567`). |
+| `--no-bootstrap` | Do not install or refresh the managed web app. |
+| `--unsafe` | Allow a non-loopback bind without a configured GitHub owner. `--allow-public` is an alias. |
+| `--force` | For `install`: refresh the bundle and overwrite a service unit that differs. |
+| `--detach` | For `start`: run the managed service instead of the foreground server. |
+| `--json` | Works with `status` and `install`. Other forms reject it. |
 
-`--json` emits exactly one `hive-web-status.v1` document on success or failure.
-It includes `mode: "managed_service"`, the effective URL, migration warnings,
-and the lifecycle fields above.
+## Binding and sign-in
 
-## Install and explicit repair
+- A non-loopback bind is refused unless `web.github.owner` is set or `--unsafe` is passed.
+- On loopback, GitHub sign-in is skipped by default. Set `web.local_loopback: false` to require it.
 
-`hive web install` bootstraps the authenticated managed app when needed, writes
-the per-user `hive-web` unit, enables and starts it, then resamples lifecycle
-state and probes readiness. Success requires installed, enabled, running, and
-ready state. `--force` is the explicit authorization to overwrite a drifted or
-customized unit; ordinary `hive setup` will not do that silently.
+## Machine output and service readiness
 
-`--json` emits exactly one `hive-web-install.v1` document. Bootstrap and
-service-manager failures retain that versioned envelope, including the observed
-service state, so callers do not have to parse human stderr.
+`hive web status --json` emits [hive-web-status.v1](https://github.com/ivankuznetsov/hive/blob/v0.8.0/schemas/hive-web-status.v1.json).
+`hive web install --json` emits [hive-web-install.v1](https://github.com/ivankuznetsov/hive/blob/v0.8.0/schemas/hive-web-install.v1.json).
+Both report the effective URL, manager availability, installed, enabled, and
+running state, and the result of the local `/health` probe. Each command uses
+its own versioned JSON document for errors as well as ordinary results.
 
-## Managed bundle and environment
+Status is read-only and samples readiness once. Check `ready` to tell whether
+the service can answer requests. A successful status query can report
+`ok: true` with `ready: false`. Status includes the running web process's
+runtime identity when the health response provides it.
 
-Released Hive web archives resolve against the installed `hive-cli` package
-root. Before extraction, Hive authenticates the release's cosign-signed checksum
-manifest and verifies the archive digest. A custom remote
-`HIVE_WEB_BUNDLE_URL` is rejected unless `HIVE_WEB_BUNDLE_SHA256` supplies its
-exact digest.
+Install enables and starts the service, then waits briefly for it to become
+ready. If a unit has drifted, use `hive web install --force` to refresh the
+bundle and explicitly replace that unit. Use `--no-bootstrap` to skip bundle
+installation and refresh, including with `--force`.
 
-The canonical shared-app variables are `HIVE_WEB_APP_DIR`, `HIVE_WEB_ORIGIN`,
-`HIVE_WEB_STORAGE_DIR`, `HIVE_WEB_LOCAL_LOOPBACK`,
-`HIVE_WEB_DIFF_TIMEOUT_SEC`, and `HIVE_WEB_CLONE_TIMEOUT_SEC`. Their six
-native-web `HIVEBOX_*` aliases remain accepted with migration warnings through
-the next major release; canonical values win. Container-only Hivebox variables
-remain canonical and quiet. See
-[Configuration]({{ '/docs/configuration/' | relative_url }}) for the mapping.
+## Managed bundle
 
-## Native web or Hivebox?
+Hive verifies the release's cosign-signed checksum manifest and checks the
+web archive's digest before extracting it. Custom remote
+`HIVE_WEB_BUNDLE_URL` archives require the exact `HIVE_WEB_BUNDLE_SHA256` before
+download. See [Native Hive web settings]({{ '/docs/configuration/' | relative_url }}#native-hive-web)
+for the supported `HIVE_WEB_*` variables and their legacy aliases.
 
-Use native Hive web for the ordinary local Linux/macOS experience. Choose
-[Hivebox]({{ '/box/' | relative_url }}) for container isolation, multiple local
-instances, containment of untrusted agents, or reproducible server/NAS
-deployment. Windows users can run native Hive web under WSL with systemd, or
-Hivebox through Docker Desktop.
+## Examples
+
+```bash
+# Run the UI in the foreground on the default address
+hive web
+
+# Serve on another port for this run
+hive web --port 4600
+
+# Install the background service, then check it
+hive web install
+hive web status --json
+
+# Start and stop the managed service
+hive web start --detach
+hive web stop
+
+# Repair a service unit that has drifted
+hive web install --force
+```
+
+For running the web service alongside the daemon, see
+[Operating]({{ '/docs/operating/' | relative_url }}).

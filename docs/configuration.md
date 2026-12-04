@@ -3,7 +3,7 @@ title: Configuration
 layout: doc
 nav_order: 3
 permalink: /docs/configuration/
-description: Native Hive web settings, project config, patrol, reviewers, agent profiles, the daemon, and token-cost knobs.
+description: Project configuration for agents, reviewers, patrol, services, budgets, and timeouts.
 ---
 
 # Configuration
@@ -19,67 +19,57 @@ file that `hive init` creates.
 
 | File | Scope | Holds |
 |------|-------|-------|
-| `~/.config/hive/config.yml` | Global | Registered projects and bot settings (allowlist, voice transcription). |
+| `~/.config/hive/config.yml` | Global | Registered projects, `daemon` settings (concurrency limits, timeouts), `bot` settings (allowlist, voice transcription), the `mcp` server catalog, `web` settings, and other global blocks such as `update`, `answer_digest`, `daily_digest`, `screenote`, `providers`, and `command_receipts`. |
 | `<project>/.hive-state/config.yml` | Per-project | Default branch, worktree root, budgets, timeouts, stage agents, reviewers, daemon enrollment, patrol, and babysitter settings. |
 
 Per-project values are deep-merged onto Hive's built-in defaults, then
-validated. A bad value raises a clear config error rather than failing later —
-so it's safe to edit and re-run. Arrays (like `review.reviewers`) are replaced
+validated. An invalid value raises a configuration error. Arrays (like `review.reviewers`) are replaced
 wholesale, never merged element-by-element.
 
 ## Native Hive web
 
-The untouched native setup is loopback-only at `http://127.0.0.1:4567`.
-`hive setup` never creates LAN/public binding or Tailscale exposure; it only
-observes a non-loopback configuration you explicitly created and gated.
+Configure the local server in the global `web` block. Its default address is
+`http://127.0.0.1:4567`. See [`hive web`]({{ '/docs/commands/web/' | relative_url }})
+for binding options, sign-in, and managed service commands.
 
-The shared native-web settings have canonical `HIVE_WEB_*` environment names:
+| Environment variable | Legacy native-web alias | Purpose |
+|----------------------|-------------------------|---------|
+| `HIVE_WEB_APP_DIR` | `HIVEBOX_WEB_APP_DIR` | Use an operator-managed Rails app. |
+| `HIVE_WEB_ORIGIN` | `HIVEBOX_ORIGIN` | Set the advertised origin and allow it for Action Cable connections. |
+| `HIVE_WEB_STORAGE_DIR` | `HIVEBOX_STORAGE_DIR` | Set the directory for persistent Hive web storage. |
+| `HIVE_WEB_LOCAL_LOOPBACK` | `HIVEBOX_LOCAL_LOOPBACK` | Control local access without sign-in on a verified loopback connection. |
+| `HIVE_WEB_DIFF_TIMEOUT_SEC` | `HIVEBOX_DIFF_TIMEOUT_SEC` | Set the task-view diff timeout in seconds. |
+| `HIVE_WEB_CLONE_TIMEOUT_SEC` | `HIVEBOX_CLONE_TIMEOUT_SEC` | Set the repository clone timeout in seconds. |
 
-| Setting | Purpose |
-|---------|---------|
-| `HIVE_WEB_APP_DIR` | Use an operator-managed Rails app instead of the authenticated managed bundle. |
-| `HIVE_WEB_ORIGIN` | Set the advertised origin and additional Action Cable origin. |
-| `HIVE_WEB_STORAGE_DIR` | Place Hive web's persistent SQLite storage in a specific directory. |
-| `HIVE_WEB_LOCAL_LOOPBACK` | Control the verified loopback-only local access mode. |
-| `HIVE_WEB_DIFF_TIMEOUT_SEC` | Bound diff generation used by task views. |
-| `HIVE_WEB_CLONE_TIMEOUT_SEC` | Bound repository clone operations. |
+A nonblank canonical value takes precedence. Hive accepts these six aliases
+until the next major release and reports a migration warning when you use one.
+Variables specific to the retired Hivebox container have no effect on native
+Hive web.
 
-The corresponding native-web aliases — `HIVEBOX_WEB_APP_DIR`,
-`HIVEBOX_ORIGIN`, `HIVEBOX_STORAGE_DIR`, `HIVEBOX_LOCAL_LOOPBACK`,
-`HIVEBOX_DIFF_TIMEOUT_SEC`, and `HIVEBOX_CLONE_TIMEOUT_SEC` — remain accepted
-with migration warnings through the next major release. A canonical value wins
-when both are set. Container-only Hivebox variables remain canonical and do not
-warn.
+For a custom remote managed bundle, set `HIVE_WEB_BUNDLE_URL` along with
+the archive's exact `HIVE_WEB_BUNDLE_SHA256` digest.
 
-Released native installs resolve the managed Rails app from the installed
-`hive-cli` package root. Hive authenticates the matching release archive through
-the cosign-signed checksum manifest before extraction. If you point
-`HIVE_WEB_BUNDLE_URL` at a custom remote archive, you must also provide its exact
-`HIVE_WEB_BUNDLE_SHA256`; Hive refuses to download or extract it otherwise.
-
-See [`hive web`]({{ '/docs/commands/web/' | relative_url }}) for foreground and
-managed-service behavior, and [`hive setup`]({{ '/docs/commands/setup/' | relative_url }})
-for the first-run safety contract.
-
-## Launch & permission mode
+## Claude permission mode
 
 ```yaml
 claude:
-  mode: tmux                 # tmux (default) or headless
   permission_mode: bypassPermissions
 ```
 
-- **`mode`** — `tmux` runs Claude-backed stages in attachable tmux sessions
-  using your logged-in session; `headless` uses non-interactive spawns (good for
-  service-only hosts).
+Claude-backed stages run as headless `claude -p` processes in v0.8.0. The old
+`claude.mode` option is ignored; remove it when `hive doctor` warns. Follow
+stage logs under `.hive-state/logs/<slug>/`.
+
 - **`permission_mode`** — one of `acceptEdits`, `auto`, `bypassPermissions`,
   `default`, `dontAsk`, `plan`. `bypassPermissions` skips file-operation prompts
   (recommended for local runs); `auto` keeps Claude Code auto-mode rules.
 
 ## Agent profiles
 
-Each stage runs on a named agent profile. The three built-in profiles are
-`claude` (default), `codex`, and `pi`. You can point a stage at a different
+Each stage runs on a named agent profile. The supported built-in profiles are
+`claude` (default), `codex`, `grok`, `pi`, and opt-in `opencode`. OpenCode needs
+an explicit provider/model and scoped configuration; see the
+[OpenCode setup guide](https://github.com/ivankuznetsov/hive/blob/v0.8.0/docs/getting-started.md#optional-opencode-profile). You can point a stage at a different
 agent, and override a profile's binary, env var, or minimum version:
 
 ```yaml
@@ -93,10 +83,12 @@ agents:
     min_version: "0.125.0"
 ```
 
-## Token-cost knobs: budgets & timeouts
+## Budgets and timeouts
+{: #token-cost-knobs-budgets--timeouts }
 
-These are **generous sanity caps for runaway agents, not cost targets**. Lower
-them if you want a tighter ceiling per stage.
+Claude budgets are **opt-in** in v0.8.0. Built-in defaults do not cap Claude;
+existing project caps remain in force. The values below illustrate explicit
+limits, not defaults or cost targets. Set limits appropriate to your work.
 
 ```yaml
 budget_usd:
@@ -127,18 +119,18 @@ review:
     - { name: codex-ce-code-review,  agent: codex,  output_basename: codex-ce-code-review }
   triage: { enabled: true, agent: claude, bias: courageous }
   fix:    { agent: claude }
-  max_passes: 2
-  max_wall_clock_sec: 5400
+  max_passes: 3
+  max_wall_clock_sec: 28800
 ```
 
 ## Patrol
 
 Patrol is autonomous repository patrol: it maps feature slices, reviews them,
 validates fixes, and opens PRs for the ones that pass. **Patrol is opt-in** — a
-project with no patrol config, or a patrol section without an explicit `mode:`,
-stays disabled.
+project with no patrol config stays disabled. Turn it on with `mode:` set to
+anything but `off`, or with `enabled: true`.
 
-Set a single `mode` dial instead of hand-tuning knobs:
+Choose a scan cadence with `mode`:
 
 ```yaml
 patrol:
@@ -153,23 +145,31 @@ patrol:
 | `low` | On new commits (baseline SHA-check cadence) |
 | `off` | Disabled |
 
-`hive init` offers `medium` as the suggested starting mode, but that's only a
-prompt default — it's never applied unless you accept it (or set `mode:`
-yourself). Patrol scans are **per-project**: each project runs at most one scan
-at a time, and different projects patrol in parallel rather than competing for a
-single global slot. See the [`patrol`]({{ '/docs/commands/patrol/' | relative_url }})
-command page.
+`hive init` offers `medium` as the suggested starting mode. Pressing Enter at
+the interactive prompt accepts it, and a non-interactive `hive init` writes
+`mode: medium` without asking. Patrol scans are **per-project**: each project
+runs at most one scan at a time, and different projects patrol in parallel
+rather than competing for a single global slot. See the
+[`patrol`]({{ '/docs/commands/patrol/' | relative_url }}) command page.
 
 ## Daemon enrollment
 
-The daemon is global autostart infrastructure; per-project config only decides
-whether **this** project is picked up for dispatch, and bounds concurrency:
+The daemon is global autostart infrastructure. Per-project config only decides
+whether **this** project is picked up for dispatch:
 
 ```yaml
 daemon:
   enabled: true
-  max_concurrent_runs: 1          # task-dispatch slots for this project
-  max_concurrent_patrol_scans: 1  # separate per-project cap for patrol scans
+```
+
+The concurrency limits are global. Set them under `daemon:` in
+`~/.config/hive/config.yml`; the values below are the shipped defaults:
+
+```yaml
+daemon:
+  max_concurrent_runs: 3          # global cap on task-dispatch slots
+  max_concurrent_per_project: 3   # task-dispatch slots for one project
+  max_concurrent_patrol_scans: 1  # patrol scans for one project
 ```
 
 Patrol scans run on a **separate** in-flight budget from task dispatch, so a
@@ -192,6 +192,35 @@ babysitter:
 
 See [`babysit`]({{ '/docs/commands/babysit/' | relative_url }}) and
 [Operating]({{ '/docs/operating/' | relative_url }}).
+
+## MCP servers
+
+Hive launches agents with only the MCP servers it grants them. Servers live in
+the global catalog (`mcp.servers` in `~/.config/hive/config.yml`), and a project
+or stage grants them by name:
+
+```yaml
+# ~/.config/hive/config.yml
+mcp:
+  inherit_user: false
+  servers:
+    docs: { url: https://mcp.example.com/mcp }
+
+# <project>/.hive-state/config.yml
+mcp:
+  use: [docs]              # project-wide default
+execute:
+  mcp: { use: [docs] }     # replaces the project grant for this stage
+```
+
+- Project files cannot define servers. Copy yours into the catalog with
+  `hive mcp import`.
+- Background roles (`babysitter`, `patrol`, `refactor_patrol`, `daily_digest`)
+  get only the grant in their own block.
+- `inherit_user` defaults to `false`. A project's own value overrides the
+  global one, and `true` turns isolation off so agents use their own MCP config.
+- `hive mcp login docs --agent codex` (or `--agent claude`) signs that agent in
+  to an HTTP server. It needs an interactive terminal.
 
 ## Telegram bot
 

@@ -2,75 +2,87 @@
 title: setup
 layout: doc
 parent: Command reference
-nav_order: 0
+nav_order: 19
 permalink: /docs/commands/setup/
-description: Provision the normal native Hive experience — agent skills, daemon, project enrollment, and loopback Hive web.
+description: First-run provisioning that checks prerequisites, installs Hive's services, and enrolls the current project.
 ---
 
 # hive setup
 
-The normal first run after installing Hive on Linux or macOS. It diagnoses the
-host, previews one consent boundary, provisions Hive-owned dependencies, installs
-the daemon, initializes or enrolls the current project, and by default installs,
-enables, starts, and probes the native Hive web service.
+Provisions a machine for Hive. It checks prerequisites, provisions Hive's managed
+agent skills and dependencies, enrolls the current project, and installs the
+daemon, PR babysitter, and web service. Run it after installing Hive.
 
-The untouched web configuration stays at `http://127.0.0.1:4567`. Setup never
-creates LAN/public binding or Tailscale exposure; it only observes a pre-existing,
-explicitly gated non-loopback choice.
+In a terminal, setup previews its changes and asks for one confirmation. A
+provisioning run with `--json` or without a terminal needs `--yes`. Without it,
+the run reports `consent_required` and exits before provisioning. A
+diagnostic run with `--no-bootstrap` can run without confirmation.
 
 ## Usage
 
 ```bash
-hive setup
-hive setup --no-service
-hive setup --no-bootstrap
-hive setup --no-init
-hive setup --yes --json
+hive setup [--yes] [--no-service] [--no-bootstrap] [--no-init] [--json]
 ```
 
 ## Options
 
 | Flag | What it does |
 |------|--------------|
-| `--no-service` | Perform the other setup work but make **no** web-service mutation. A pre-existing service may be observed, never stopped or disabled. |
-| `--no-bootstrap` | Diagnose only. Skip agent-skill, QMD/web-bundle, daemon/web-service, and project mutations. This wins over service flags. |
-| `--no-init` | Skip initialization or daemon enrollment of the current project. |
-| `--yes` | Accept the revalidated aggregate plan for unattended operation. It does not override conflicts or user-owned files. |
-| `--json` | Emit one versioned machine document. JSON never prompts; use `--yes` when the plan contains mutations. |
+| `--yes` | Confirm the complete setup plan without a prompt. Required for provisioning with `--json` or without a terminal. |
+| `--no-service` | Run the other setup phases and report the web service's observed state. |
+| `--no-bootstrap` | Diagnose only. Runs the checks and provisions nothing. |
+| `--no-init` | Do not enroll the current project. |
+| `--json` | Print one versioned `hive-setup.v1` JSON document. |
 
-Interactive setup shows the aggregate agent-skill plan and asks once. JSON or
-non-interactive setup without `--yes` performs no mutation and returns a
-`consent_required` result.
+## What it does
 
-## What successful setup reports
+1. Runs diagnostics on the tools Hive needs: Ruby, git, the Claude and Codex
+   CLIs, Node/npm, QMD, and SQLite.
+2. Provisions Hive's managed agent skills for your configured agents.
+3. Installs QMD if it is missing, and installs or refreshes the web app bundle.
+4. Enrolls the current project, unless `--no-init` is set.
+5. Installs the daemon and the PR babysitter services.
+6. Installs and starts the Hive web service, unless `--no-service` is set.
 
-Setup keeps service lifecycle facts separate instead of collapsing them into
-one “running” label:
+In a terminal, setup also offers once to import your personal MCP servers. See
+[`hive mcp`]({{ '/docs/commands/mcp/' | relative_url }}).
 
-- the effective URL;
-- whether the platform's service manager is available;
-- whether the `hive-web` service is installed and enabled;
-- whether it is currently running; and
-- whether its bounded `/health` probe is ready.
+By default the web UI listens on loopback at `http://127.0.0.1:4567`. LAN,
+public, or Tailscale exposure requires separate operator configuration.
 
-The JSON contract is `hive-setup.v1`. Its top-level mode is
-`managed_service`, and its `service` object carries installed, enabled, running,
-manager availability, URL, ready, and readiness fields. The process exit code
-and document `ok` value use the same success predicate.
+## Machine output and service readiness
 
-Linux without systemd-user and other unsupported service-manager environments
-are a truthful platform exception: setup succeeds while reporting manager
-unavailable and installed/enabled/running/ready as false, with foreground
-`hive web`, WSL-systemd, and Hivebox guidance. A genuine install failure,
-drifted unit, or active-but-not-ready service remains a failure.
+The [hive-setup.v1 schema](https://github.com/ivankuznetsov/hive/blob/v0.8.0/schemas/hive-setup.v1.json)
+defines the effective `url`, `mode`, per-step `phases`, and observed `service`
+state. The setup modes are `managed_service`, `service_opt_out`, and
+`diagnose_only`. When the service was observed, the document reports whether
+the manager is available, whether the service is installed, enabled, and
+running, and whether its local health check reports `ready`.
 
-## Repair and opt-out
+On Linux without a systemd user manager, setup can succeed with
+`readiness: "manager_unavailable"` and the service lifecycle flags set to false.
+Run `hive web` in the foreground on that host, or enable systemd if you use WSL.
+A failed install or a running service that fails its health probe makes setup
+exit nonzero. Inspect the service with `hive web status --json`. If setup
+reports a customized or drifted unit, use `hive web install --force` when you
+intend to replace it.
 
-Ordinary setup preserves a customized or drifted web unit. Inspect it with
-[`hive web status --json`]({{ '/docs/commands/web/' | relative_url }}) and use
-`hive web install --force` only when you intend to replace that unit. If you do
-not want a managed web service, use `hive setup --no-service` and run bare
-`hive web` in the foreground when needed.
+## Examples
 
-On Windows, use WSL with systemd for native Hive web or
-[Hivebox]({{ '/box/' | relative_url }}) through Docker Desktop.
+```bash
+# First run: review the plan and confirm once
+hive setup
+
+# Scripted core provisioning, without enrolling the current project
+hive setup --no-init --yes --json
+
+# Check prerequisites and change nothing
+hive setup --no-bootstrap --json
+
+# Provision everything except the web service
+hive setup --no-service --yes
+```
+
+To manage the web service afterwards, see
+[`hive web`]({{ '/docs/commands/web/' | relative_url }}). To enroll more projects,
+see [`hive init`]({{ '/docs/commands/init/' | relative_url }}).
